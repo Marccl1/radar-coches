@@ -19,11 +19,14 @@ MAX_VENDEDOR = 10
 
 
 class Contado:
-    def __init__(self, ruta):
+    def __init__(self, ruta, base=None):
+        """`base`: medidas de otro radar que se aprovechan (las propias mandan)."""
+        def leer(r):
+            return json.loads(r.read_text(encoding="utf-8")) if r and r.exists() else {}
         self.ruta = ruta
-        datos = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
-        self.general = datos.get("general", [])
-        self.vendedores = datos.get("vendedores", {})
+        datos, previos = leer(ruta), leer(base)
+        self.general = (previos.get("general", []) + datos.get("general", []))[-MAX_GENERAL:]
+        self.vendedores = {**previos.get("vendedores", {}), **datos.get("vendedores", {})}
 
     def aprender(self, vendedor, anunciado, contado):
         if not (anunciado and contado):

@@ -74,33 +74,44 @@ def dias_hasta_venta(observados):
     return round(sum(d for d, _ in observados) / sum(fuera for _, fuera in observados))
 
 
-def rotacion(hist, hoy, leidos, ruta):
+def rotacion(anuncios, hoy, leidos, ruta):
     """Cuánto tarda en venderse cada coche, según cuándo se retiran sus anuncios de AutoScout24 España.
 
-    Solo cuentan los anuncios que el radar vio aparecer. Uno se da por retirado si falta en las
-    dos últimas lecturas. `leidos`: {objetivo: True si el listado se leyó entero};
-    si no cupo entero se miran solo los de los últimos 14 días, que siguen en las primeras páginas.
+    Sigue coches, no anuncios: las cadenas publican el mismo coche desde varias sedes, así que
+    se identifica por modelo, km, matriculación y potencia. Solo cuentan los que el radar vio
+    aparecer. Uno se da por retirado si falta en las dos últimas lecturas. `leidos`: {objetivo:
+    True si el listado se leyó entero}; si no cupo entero se miran solo los de los últimos
+    14 días, que siguen en las primeras páginas.
     """
-    dias = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+    guardado = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+    dias, coches = guardado.get("lecturas", {}), guardado.get("coches", {})
+    hoy_txt = hoy.isoformat()
+    for a in anuncios:
+        o = a.get("objetivo")
+        if o in leidos and a["fuente"] == "AutoScout24" and a["pais"] == "ES" and a["km"] > 1000:
+            c = coches.setdefault(o, {}).setdefault(f"{a['km']}|{a['matriculacion']}|{a['kw']}", [hoy_txt, hoy_txt])
+            c[1] = hoy_txt
     filas = {}
     for objetivo, entero in leidos.items():
-        lecturas = sorted(set(dias.get(objetivo, [])) | {hoy.isoformat()})
+        lecturas = sorted(set(dias.get(objetivo, [])) | {hoy_txt})
         dias[objetivo] = lecturas[-60:]
         limite = (hoy - timedelta(days=DIAS_ROTACION if entero else 14)).isoformat()
-        suyos = [v for v in hist.values() if v.get("o") == objetivo]
-        nuevos = [v for v in suyos if v["desde"] > lecturas[0] and v["desde"] >= limite]
+        suyos = coches.get(objetivo, {}).values()
+        nuevos = [(desde, visto) for desde, visto in suyos if desde > lecturas[0] and desde >= limite]
         corte = lecturas[-2] if len(lecturas) > 1 else lecturas[0]
-        observados = [((date.fromisoformat(v["visto"]) - date.fromisoformat(v["desde"])).days + 1,
-                       v["visto"] < corte) for v in nuevos]
+        observados = [((date.fromisoformat(visto) - date.fromisoformat(desde)).days + 1, visto < corte)
+                      for desde, visto in nuevos]
         fuera = [d for d, retirado in observados if retirado]
         fiable = (len(fuera) >= MIN_RETIRADOS and len(lecturas) >= MIN_LECTURAS
                   and (entero or len(nuevos) < 300))
         filas[objetivo] = {"objetivo": objetivo, "lecturas": len(lecturas),
-                           "activos": sum(v["visto"] == hoy.isoformat() for v in suyos),
+                           "activos": sum(visto == hoy_txt for _, visto in suyos),
                            "nuevos": len(nuevos), "retirados": len(fuera),
                            "dias": min(180, max(5, dias_hasta_venta(observados))) if fiable else None}
+    viejo = (hoy - timedelta(days=60)).isoformat()
+    coches = {o: {k: c for k, c in v.items() if c[1] >= viejo} for o, v in coches.items()}
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    ruta.write_text(json.dumps(dias), encoding="utf-8")
+    ruta.write_text(json.dumps({"lecturas": dias, "coches": coches}, separators=(",", ":")), encoding="utf-8")
     return filas
 
 

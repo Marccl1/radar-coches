@@ -141,6 +141,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Del radar de chollos solo se lee qué concesionarios anuncian el precio financiado
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: historial-solo-lectura-${{ github.run_id }}
+          restore-keys: historial-
+
       - uses: actions/cache/restore@v4
         with:
           path: data/reventa

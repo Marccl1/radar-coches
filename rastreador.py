@@ -228,7 +228,11 @@ def main():
     print("1/4 Leyendo portales...", flush=True)
     estado, leidos = {}, {}
     anuncios, portales = recoger(cfg, args.rapido, estado, leidos)
+    leidos_todos = anuncios
     anuncios = deduplicar(anuncios)
+    print(f"  {len(leidos_todos) - len(anuncios)} repetidos de {len(leidos_todos)} "
+          f"({len(leidos_todos) - len({a['id'] for a in leidos_todos})} el mismo anuncio; "
+          f"el resto, el mismo coche en varias sedes o portales)", flush=True)
     provincias_fuera = set(busq.get("provincias_excluidas", []))
     n0 = len(anuncios)
     anuncios = [a for a in anuncios if not (a["pais"] == "ES" and a["provincia"] in provincias_fuera)]
@@ -238,7 +242,8 @@ def main():
         sys.exit(1)
 
     # Precio al contado en AutoScout24 España (ver contado.py)
-    contado = Contado(datos_dir / "contado.json")
+    contado = Contado(datos_dir / "contado.json",
+                      rutas()[1] / "contado.json" if args.perfil else None)
     as24 = portales.get("AutoScout24")
     as24_es = [a for a in anuncios if a["fuente"] == "AutoScout24" and a["pais"] == "ES"
                and not a["particular"]]  # un particular siempre anuncia el precio al contado
@@ -281,8 +286,6 @@ def main():
         hist[a["id"]] = {"desde": a["primera_vez"], "p0": a["precio_inicial"], "visto": hoy.isoformat()}
         if not a["financiado"]:
             hist[a["id"]]["m"] = rasgos_mercado(a)
-        if rev and a.get("objetivo") and a["fuente"] == "AutoScout24" and a["pais"] == "ES":
-            hist[a["id"]]["o"] = a["objetivo"]
 
         # ¿publicado en la ventana de hoy?
         if a["publicado"]:
@@ -308,7 +311,10 @@ def main():
             candidatos.append(a)
 
     if rev:
-        medida = reventa.rotacion(hist, hoy, leidos, datos_dir / "lecturas.json")
+        medida = reventa.rotacion(leidos_todos, hoy, leidos, datos_dir / "rotacion.json")
+        print("  Rotación (activos/nuevos/retirados/días): " + " · ".join(
+            f"{f['objetivo']} {f['activos']}/{f['nuevos']}/{f['retirados']}/{f['dias'] or '-'}"
+            for f in medida.values()), flush=True)
         por_objetivo = {m.get("objetivo"): m for m in cfg["marcas"]}
 
     candidatos.sort(key=lambda a: -a["_prefiltro"])

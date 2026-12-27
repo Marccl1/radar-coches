@@ -24,15 +24,24 @@ con su propio historial, y no cambia nada del radar de chollos.
 - **Qué busca**, en España y Alemania: los que más rotan (Dacia Sandero, VW T-Roc, Toyota
   Corolla, C-HR, Yaris y Auris híbridos) y los que más se venden (VW Golf, SEAT Ibiza y León,
   Renault Mégane y Clio, Ford Focus, Citroën C4 y C3, Opel Corsa). Sin diésel. Incluye
-  **particulares** en España; en Alemania, solo profesionales con 0 % de matriculación.
-- **Cómo decide**: calcula venta prevista, **compra máxima** y margen neto de cada coche.
-  Muestra los que llegan al beneficio mínimo y los que están cerca (**Negociar**).
-- **Cómo ordena**: por ganancia por día en stock (margen ÷ días que tarda en venderse).
+  **particulares** en España; en Alemania, solo profesionales.
+- **Precio de mercado**: mediana de al menos 5 coches de España del mismo modelo, combustible,
+  potencia y cambio, ±1 año y ±20.000 km (de hoy y de los últimos 30 días). No cuentan el propio
+  coche, sus duplicados ni otros del mismo vendedor. Con menos de 5: «datos insuficientes», sin aviso.
+- **Venta prevista**: mercado × 0,88, con tope en el 95 % del comparable profesional más barato
+  con km iguales o menores.
+- **Costes**: 300 € fijos; 5 % de ITP si vende un particular; 21 % si un profesional anuncia
+  «+ IVA»; Alemania: 1.750 € + 300 € + impuesto de matriculación según CO2.
+- **Riesgos**: −800 € si es un 1.2 PureTech sin factura de la correa. Descarta accidentados o
+  reparados sin factura, furgonetas y 2 plazas.
+- **Avisa** de «Oportunidad» (beneficio ≥ 1.000 € al precio pedido; los profesionales, además, un
+  20 % por debajo del mercado) y de «Negociar» (particulares con compra máxima a menos de un 8 %).
+- **Cómo ordena**: por beneficio por día en stock (beneficio ÷ días que tarda en venderse).
 - **Rotación**: mide cuántos anuncios nuevos se retiran y en cuántos días. Tras unas dos
   semanas usa su propia medida en lugar del dato inicial de cada modelo.
 - **Dónde se ve**: `https://TU-USUARIO.github.io/radar-coches/reventa/` y en el mismo Telegram.
-- **Dónde se ajusta**: [`config-reventa.toml`](config-reventa.toml) (gastos, beneficio,
-  inversión máxima, régimen fiscal y lista de coches).
+- **Dónde se ajusta**: [`config-reventa.toml`](config-reventa.toml) (todos los números de las
+  reglas, inversión máxima y lista de coches).
 - **Lanzarlo a mano**: Actions → Rastreo diario → Run workflow → *Qué radar lanzar*: `reventa`.
 
 ## Cómo decide qué es una oportunidad

@@ -93,29 +93,26 @@ def texto_coche(o):
 
 def texto_reventa(o):
     e, r = html.escape, o["reventa"]
-    quien = "👤 Particular" if o.get("particular") else f"🏢 {e(o.get('vendedor') or 'Profesional')}"
-    ganancia = f"✅ Margen neto <b>{eur(r['margen'])}</b> al precio que pide"
-    if r["negociar"]:
-        ganancia = f"🤝 Negociar: a su precio quedan {eur(r['margen'])}. Compra solo por {eur(r['compra_max'])} o menos"
+    titulo = "✅ OPORTUNIDAD" if r["estado"] == "oportunidad" else "🤝 NEGOCIAR"
+    quien = "👤 Particular" if o.get("particular") else f"🏢 Profesional: {e(o.get('vendedor') or 'sin nombre')}"
     lineas = [
-        f"<b>{e(o['titulo'])}</b> · {o['pais']} · {e(o['fuente'])}",
+        f"<b>{titulo}</b> · {o['pais']} · {e(o['fuente'])}",
+        f"<b>{e(o['titulo'])}</b> {e((o.get('version') or '')[:60])}",
         f"💶 Pide <b>{eur(o['precio'])}</b> · compra máxima <b>{eur(r['compra_max'])}</b>",
-        f"🏷️ Venta prevista {eur(r['venta'])} · mercado ~{eur(r['mercado'])}",
-        ganancia,
-        f"⏱️ Se vende en ~{r['dias']} días ({'medido' if r['dias_medidos'] else 'estimado'})"
-        + f" · {eur(r['por_dia'])} al día",
+        f"📈 Beneficio al precio pedido: <b>{eur(r['margen'])}</b>",
+        f"📊 Mercado {eur(r['mercado'])} ({r['comparables']} comparables) · venta prevista {eur(r['venta'])}"
+        + (" (tope: el profesional más barato)" if r["con_tope"] else ""),
+        f"🧾 Costes {eur(r['coste_total'])}: " + "; ".join(f"{e(n)} {eur(c)}" for n, c in r["costes"]),
+        "⚠️ Riesgos: " + ("; ".join(f"{e(n)} −{eur(c)}" for n, c in r["riesgos"]) or "ninguno detectado en el anuncio"),
         f"📅 {o['matriculacion'][:4]} · {o['km']:,} km".replace(",", ".")
-        + (f" · {round(o['kw'] * 1.36)} CV" if o.get("kw") else "") + (f" · {e(o['ciudad'])}" if o.get("ciudad") else ""),
-        quien + (f" · garantía {o['garantia_meses']} meses" if o.get("garantia_meses") else ""),
+        + (f" · {round(o['kw'] * 1.36)} CV" if o.get("kw") else "")
+        + f" · CO2 {str(o['co2']) + ' g/km' if o.get('co2') is not None else 'no indicado'}",
+        quien + (f" · {e(o['ciudad'])}" if o.get("ciudad") else ""),
+        f"📉 Ha bajado {eur(o['bajada'])}" if o.get("bajada") else "📉 Sin bajadas de precio",
     ]
-    if o["pais"] != "ES" and o.get("importacion"):
-        lineas.append(f"🚚 Puesto en España {eur(o['importacion']['total'])}")
-    if o.get("bajada"):
-        lineas.append(f"📉 Ha bajado {eur(o['bajada'])}")
-    if o.get("nota"):
-        lineas.append(f"🔧 {e(o['nota'])}")
+    lineas += [f"❗ {e(x)}" for x in r["avisos"]]
     if o.get("sospechoso"):
-        lineas.append("⚠️ Precio muy bajo: posible fraude, daños o error")
+        lineas.append("🚩 Precio muy bajo: posible fraude, daños o error")
     lineas.append(f'<a href="{e(o["url"])}">Ver anuncio</a>')
     return "\n".join(lineas)
 
@@ -133,7 +130,9 @@ def resumen_dia(r, n_informe, minimo, informe):
     if informe:
         lineas.append(f'<a href="{informe}">Ver informe</a>')
     if r.get("reventa"):
-        lineas[0] = "🔁 <b>Radar de reventa</b>: hoy no hay coches nuevos con margen suficiente."
+        lineas[0] = "🔁 <b>Radar de reventa</b>: hoy ningún coche nuevo cumple las reglas."
+        if r.get("insuficientes"):
+            lineas.insert(2, f"{r['insuficientes']} con datos insuficientes (menos de 5 comparables): no se avisa.")
         lineas = [l.replace("con descuento menor o ya avisadas", "ya avisadas") for l in lineas]
     return "\n".join(lineas)
 

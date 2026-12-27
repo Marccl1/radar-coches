@@ -31,24 +31,35 @@ paginas_mercado_de = 2         # Alemania: basta una muestra (el precio de venta
 paginas_nuevos = 5
 paginas_cochesnet = 1
 
-[reventa]                      # números por coche: ajústalos a tu caso
-regimen = "profesional"        # "profesional" = IVA solo sobre el margen (REBU) · "particular" = pagas ITP al comprar
-itp = 0.05                     # solo si regimen = "particular" (4-8 % según comunidad)
-factor_venta = 0.95            # venta prevista = 95 % de lo que piden coches equivalentes
-gastos = 800                   # transporte, gestoría, limpieza, repasos y garantía por coche
-beneficio_minimo = 1000        # lo que quieres ganar por coche después de IVA y gastos
-dias_venta = 60                # días que tarda en venderse un coche si no se sabe otra cosa
-dias_importacion = 20          # días extra de un coche alemán (transporte, ITV, matrícula)
-negociacion = 0.06             # también muestra coches hasta un 6 % por encima de tu compra máxima
+[reventa]                      # reglas de compra y venta
+# 1. Precio de mercado: mediana de anuncios de España del mismo modelo, motor y cambio
+comparables_minimo = 5         # con menos: «datos insuficientes» y no avisa
+comparables_anios = 1          # ± años
+comparables_km = 20000         # ± km
+# 2. Venta prevista
+factor_venta = 0.88            # venta = mercado x 0,88
+tope_profesional = 0.95        # nunca más del 95 % del profesional más barato con km iguales o menores
+# 3. Costes (los de importar, en [importacion])
+gastos = 300                   # transferencia, viaje, limpieza y seguro
+itp = 0.05                     # si vende un particular
+iva = 0.21                     # si un profesional anuncia «+ IVA»
+# 4. Riesgos
+riesgo_puretech = 800          # 1.2 PureTech sin factura de la correa
+# 5 y 6. Beneficio y avisos
+beneficio_minimo = 1000        # «Oportunidad»: beneficio al precio pedido
+negociacion = 0.08             # «Negociar» (solo particulares): compra máxima hasta un 8 % por debajo de lo que piden
+descuento_profesional = 0.20   # profesionales: solo si piden al menos un 20 % menos que el mercado
 inversion_max = 18000          # nunca pagar más de esto por un coche
-# Si el anuncio contiene alguna de estas expresiones, se descarta (sin distinguir tildes ni mayúsculas)
-palabras_excluidas = ["volante a la derecha", "volante derecho", "rhd", "siniestr", "para piezas",
-  "para despiece", "averiad", "no arranca", "motor roto", "caja rota", "gripad", "golpe fuerte",
-  "sin documentacion", "solo exportacion", "rechtslenker", "bastlerfahrzeug"]
-palabras_permitidas = ["no siniestr", "sin siniestr", "nunca siniestr", "no ha sido siniestr", "libre de siniestr"]
+# Orden: beneficio por día en stock
+dias_venta = 60                # días que tarda en venderse un coche si no se sabe otra cosa
+dias_importacion = 20          # días extra de un coche alemán
+# Además de accidentados, furgonetas y 2 plazas, se descarta si el anuncio dice:
+palabras_excluidas = ["volante a la derecha", "volante derecho", "rhd", "para piezas", "para despiece",
+  "averiado", "averiada", "no arranca", "motor roto", "caja rota", "gripado", "sin documentacion",
+  "solo exportacion", "rechtslenker", "bastlerfahrzeug"]
 
 [oportunidad]
-descuento_minimo = 0.0         # aquí manda el margen de [reventa], no el descuento
+descuento_minimo = 0.0         # aquí mandan las reglas de [reventa]
 garantia_meses_minima = 0      # los particulares venden sin garantía
 max_fichas = 150
 max_fichas_cochesnet = 0
@@ -62,17 +73,17 @@ max_coches = 5
 avisar_si_no_hay = true
 
 [importacion]
-solo_iedmt_cero = true
-transporte = 900
-gestion_itv_placas = 700
-tipo_iedmt_sin_co2 = 0.0475
+solo_iedmt_cero = false        # se admiten coches con impuesto de matriculación: se suma como coste según CO2
+transporte = 1750
+gestion_itv_placas = 300
+tipo_iedmt_sin_co2 = 0.0475    # no se usa aquí: sin CO2 conocido no se avisa
 
 # ---- Coches que se buscan -----------------------------------
 # Elegidos por ventas y rotación en España en 2026. Un número en dias_venta es el punto de partida;
 # cuando el radar junta datos suficientes, usa la rotación que mide él.
 # slug = marca/modelo en la URL de AutoScout24
 # extra.fuel: "2" híbrido, "B" gasolina, "L" GLP, "D" diésel (se pueden unir: "B,L")
-# combustible = lo que debe decir Autohero (expresión regular) · nota = aviso que sale en la ficha
+# combustible = lo que debe decir Autohero (expresión regular)
 
 # == MÁS ROTACIÓN: los que menos días tardan en venderse ==
 # Publicados: Sandero 42,4 días, T-Roc 51,2, Corolla 53,5 (Telecinco, 10-ago-2026).
@@ -182,7 +193,6 @@ objetivo = "C4 gasolina"
 slug = "citroen/c4"
 nombre = "Citroën"
 km_max = 150000
-nota = "Si es 1.2 PureTech, comprueba la correa de distribución y el consumo de aceite"
 extra = { fuel = "B" }
 combustible = "gasolina|benzin"
 
@@ -199,7 +209,6 @@ objetivo = "Corsa gasolina"
 slug = "opel/corsa"
 nombre = "Opel"
 km_max = 150000
-nota = "Si es 1.2 PureTech, comprueba la correa de distribución y el consumo de aceite"
 extra = { fuel = "B" }
 combustible = "gasolina|benzin"
 
@@ -208,6 +217,5 @@ objetivo = "C3 gasolina"
 slug = "citroen/c3"
 nombre = "Citroën"
 km_max = 150000
-nota = "Si es 1.2 PureTech, comprueba la correa de distribución y el consumo de aceite"
 extra = { fuel = "B" }
 combustible = "gasolina|benzin"

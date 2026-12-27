@@ -274,6 +274,11 @@ def main():
     mercado = analisis.Mercado(hoy_mercado + previos, hoy)
     print(f"  Mercado: {len(hoy_mercado)} anuncios de hoy + {len(previos)} de días anteriores "
           f"-> {len(mercado.modelos)} modelos con precio de referencia", flush=True)
+    if rev:
+        comparables = reventa.Comparables(anuncios, hist, (hoy - timedelta(days=DIAS_MERCADO)).isoformat())
+        n_comp = sum(len(g) for g in comparables.grupos.values())
+        print(f"  Comparables en España: {n_comp} coches distintos con potencia y cambio conocidos", flush=True)
+    insuficientes, por_estado = [], {}
     autohero_conocido = any(k.startswith("ah:") for k in hist)
     candidatos = []
     for a in anuncios:
@@ -286,6 +291,8 @@ def main():
         hist[a["id"]] = {"desde": a["primera_vez"], "p0": a["precio_inicial"], "visto": hoy.isoformat()}
         if not a["financiado"]:
             hist[a["id"]]["m"] = rasgos_mercado(a)
+            if rev and a["pais"] == "ES" and a.get("objetivo"):
+                hist[a["id"]]["c"] = reventa.ficha(a)
 
         # ¿publicado en la ventana de hoy?
         if a["publicado"]:
@@ -301,8 +308,14 @@ def main():
         if excluido(a) or (a["co2"] is not None and not iedmt_ok(a)):  # el CO2 puede llegar con la ficha
             continue
         if rev:
-            if reventa.calcular(a, rev) and reventa.interesa(a, rev, holgura=0.04):
-                a["_prefiltro"] = a["reventa"]["margen"]
+            r = reventa.calcular(a, comparables, rev, imp, hoy)  # sin ficha: caso más favorable
+            por_estado[r["estado"]] = por_estado.get(r["estado"], 0) + 1
+            if a["precio"] > rev["inversion_max"]:
+                continue
+            if r["estado"] == "insuficiente":
+                insuficientes.append(a)
+            elif r["estado"] in ("oportunidad", "negociar"):
+                a["_prefiltro"] = r["margen"]
                 candidatos.append(a)
             continue
         umbral = min_marca.get(a["marca"], op["descuento_minimo"])
@@ -317,6 +330,8 @@ def main():
             for f in medida.values()), flush=True)
         por_objetivo = {m.get("objetivo"): m for m in cfg["marcas"]}
 
+        print(f"  Publicados hoy, antes de abrir fichas: {por_estado}", flush=True)
+
     candidatos.sort(key=lambda a: -a["_prefiltro"])
     # Fichas a abrir por portal: (cliente, máximo al día)
     fichas = {"AutoScout24": [portales.get("AutoScout24"), 15 if args.rapido else op["max_fichas"]],
@@ -324,6 +339,7 @@ def main():
     print(f"3/4 {len(candidatos)} candidatos; verificando fichas (garantía, vendedor, CO2)...", flush=True)
     oportunidades = []
     for a in candidatos:
+        texto, extra = "", {}
         if a["fuente"] in fichas:
             d = a.pop("_ficha", None)
             if d is None:
@@ -340,8 +356,8 @@ def main():
             if not d or not d.pop("activo"):
                 continue
             listado, al_contado = d.pop("precio_listado"), d.pop("precio_contado")
-            texto = d.pop("texto", "")
-            if rev and (motivo := reventa.palabra_excluida(f"{a['titulo']} {a['version']} {texto}", rev)):
+            texto, extra = d.pop("texto", ""), d.pop("extra", {})
+            if rev and (motivo := reventa.motivo_descarte({**a, **d}, texto, extra.get("plazas"), rev)):
                 print(f"  ✗ {a['titulo'][:38]:<38} {a['precio']:>7} €  descartado: «{motivo}»", flush=True)
                 continue
             a.update(d)
@@ -361,17 +377,20 @@ def main():
             continue
         mejor = valorar(a, mercado, imp)
         if rev:
-            if not reventa.calcular(a, rev) or not reventa.interesa(a, rev):
+            sin_iva = extra.get("sin_iva_origen") or bool(reventa._SIN_IVA_ORIGEN.search(reventa.plano(texto)))
+            r = reventa.calcular(a, comparables, rev, imp, hoy, texto, sin_iva)
+            if r["estado"] not in ("oportunidad", "negociar"):
+                print(f"  – {a['titulo'][:38]:<38} {a['precio']:>7} €  tras ver la ficha: {r['estado']}", flush=True)
                 continue
-            a["sospechoso"] = a["precio"] < 0.65 * a["reventa"]["mercado"]
+            a["sospechoso"] = a["precio"] < 0.6 * r["mercado"]
             reventa.ritmo(a, rev, por_objetivo, medida)
-            # Manda la ganancia por día en stock: margen y rotación a la vez. Los dudosos, al final.
+            # Manda el beneficio por día en stock: margen y rotación a la vez. Los dudosos, al final.
             a["puntuacion"] = round(a["reventa"]["por_dia"] + (2 if a["bajada"] else 0)
                                     - (1000 if a["sospechoso"] else 0), 1)
             a.pop("_prefiltro", None)
             oportunidades.append(a)
-            print(f"  ✓ {a['fuente']:<11} {a['pais']} {a['titulo'][:38]:<38} {a['precio']:>7} €  "
-                  f"compra máx. {a['reventa']['compra_max']} €  margen {a['reventa']['margen']} €  "
+            print(f"  ✓ {r['estado']:<11} {a['pais']} {a['titulo'][:38]:<38} {a['precio']:>7} €  "
+                  f"mercado {r['mercado']} € ({r['comparables']})  venta {r['venta']} €  compra máx. {a['reventa']['compra_max']} €  margen {a['reventa']['margen']} €  "
                   f"{a['reventa']['dias']} días", flush=True)
             continue
         if mejor is None or mejor < min_marca.get(a["marca"], op["descuento_minimo"]):
@@ -412,6 +431,10 @@ def main():
              "comparativa": mercado.comparativa_paises()[:25]}
     if rev:
         resumen["reventa"] = {k: v for k, v in rev.items() if not k.startswith("palabras")}
+        insuficientes.sort(key=lambda a: (-a["reventa"]["comparables"], a["precio"]))
+        resumen["insuficientes"] = len(insuficientes)
+        datos["insuficientes"] = [{k: a[k] for k in ("titulo", "version", "pais", "precio", "km", "matriculacion", "url")}
+                                  | {"comparables": a["reventa"]["comparables"]} for a in insuficientes[:40]]
         datos["rotacion"] = sorted(medida.values(), key=lambda f: (f["dias"] is None, f["dias"] or 0))
     (salida / "oportunidades.json").write_text(
         json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -70,8 +70,18 @@ class AutoScout24:
             "co2": (v.get("co2emissionInGramPerKmWithFallback") or {}).get("raw") or a["co2"],
             "publicado": d.get("createdTimestampWithOffset"),
             "carroceria": v.get("bodyType"),
-            "texto": str(d.get("description") or ""),
+            "texto": str(d.get("description") or ""),  # texto y extra: solo para el radar de reventa
+            "extra": {"plazas": _numero(v.get("numberOfSeats")), "cambio": v.get("transmissionType"),
+                      "sin_iva_origen": bool(re.search(r'"(?:vat|tax)\w*deductible":\s*true|ausweisbar',
+                                                       json.dumps(d.get("prices") or {}), re.I))},
         }
+
+
+def _numero(x):
+    if isinstance(x, dict):
+        x = x.get("raw") or x.get("formatted")
+    m = re.search(r"\d+", str(x or ""))
+    return int(m.group()) if m else None
 
 
 def _anuncio(l, pais, marca):

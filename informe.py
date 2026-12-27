@@ -69,6 +69,9 @@ th:first-child,td:first-child{text-align:left}
 th{color:var(--muted);font-weight:600}
 tr:last-child td{border-bottom:0}
 .pos{color:var(--accent);font-weight:600}.neg{color:var(--bad)}
+.margen{background:var(--accent-soft);border-radius:10px;padding:10px 12px;font-size:14px}
+.margen.neg{background:var(--warn-soft)}
+.margen b{font-variant-numeric:tabular-nums}
 .vacio{padding:40px;text-align:center;color:var(--muted);background:var(--panel);border:1px dashed var(--line);border-radius:14px}
 footer{margin-top:44px;color:var(--muted);font-size:13px}
 footer li{margin:4px 0}
@@ -77,7 +80,7 @@ footer li{margin:4px 0}
 <body>
 <div class="wrap">
   <header>
-    <h1>Radar de chollos</h1>
+    <h1 id="titulo">Radar de chollos</h1>
     <p id="fecha"></p>
   </header>
   <section class="stats" id="stats"></section>
@@ -99,13 +102,20 @@ footer li{margin:4px 0}
   </div>
   <section class="grid" id="grid"></section>
 
+  <section id="rotacion" hidden>
+    <h2>Rotación observada en España</h2>
+    <p class="nota">Cuántos anuncios aparecidos en los últimos 30 días ya se han retirado de AutoScout24. Cuantos más y antes, más demanda. Necesita unas dos semanas de lecturas para ser útil. Retirado no siempre significa vendido.</p>
+    <div class="tabla"><table id="tabla-rotacion"></table></div>
+  </section>
+
   <h2>España vs Alemania</h2>
   <p class="nota">Precio típico de cada modelo con 4 años y 60.000 km, según los anuncios de hoy. Positivo = más barato en Alemania (antes de transporte e impuestos).</p>
   <div class="tabla"><table id="comparativa"></table></div>
 
   <footer>
     <p><b>Cómo se calcula</b></p>
-    <ul>
+    <ul id="calculo-reventa" hidden></ul>
+    <ul id="calculo">
       <li>Portales: AutoScout24 (España y Alemania), coches.net (España) y Autohero (España y Alemania). Si un coche está en varios, aparece una vez con todos los enlaces.</li>
       <li>Solo vendedores profesionales con garantía: verificada en la ficha (AutoScout24), indicada en el anuncio (coches.net) o incluida siempre (Autohero, 12 meses).</li>
       <li>Descuento = media entre el precio esperado por nuestro modelo (antigüedad, km y potencia de ese modelo en ese país, con los anuncios de todos los portales) y el precio de referencia del portal (mediana de AutoScout24 o precio medio de coches.net).</li>
@@ -125,6 +135,26 @@ const num = n => new Intl.NumberFormat('es-ES').format(n);
 const pct = x => x == null ? '–' : Math.round(x*100) + ' %';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const PAIS = {ES:'España', DE:'Alemania'};
+const V = R.reventa;  // solo en el radar de reventa
+if (V){
+  document.title = 'Radar de reventa';
+  document.getElementById('titulo').textContent = 'Radar de reventa';
+  document.getElementById('orden').innerHTML = '<option value="puntuacion">Mejor oportunidad</option><option value="margen">Mayor margen</option><option value="dias">Más rotación</option><option value="precio">Precio más bajo</option><option value="km">Menos km</option>';
+  document.getElementById('calculo').hidden = true;
+  const c = document.getElementById('calculo-reventa');
+  c.hidden = false;
+  c.innerHTML = [
+    `Mercado = media entre nuestro modelo (antigüedad, km y potencia de ese coche en España) y la mediana de AutoScout24. Son precios pedidos, no de cierre.`,
+    `Venta prevista = ${Math.round(V.factor_venta*100)} % del mercado.`,
+    V.regimen === 'profesional'
+      ? `Compra máxima = venta prevista − 1,21 × (${eur(V.gastos)} de gastos + ${eur(V.beneficio_minimo)} de beneficio). El IVA se calcula solo sobre el margen (REBU).`
+      : `Compra máxima = (venta prevista − ${eur(V.gastos)} de gastos − ${eur(V.beneficio_minimo)} de beneficio) ÷ ${String(1+V.itp).replace('.', ',')} de ITP.`,
+    `“Negociar” = pide hasta un ${Math.round(V.negociacion*100)} % más que tu compra máxima. No pagues más de esa cifra.`,
+    `Orden: ganancia por día en stock (margen ÷ días previstos hasta venderlo). Los días son los que mide el radar; hasta tener unas dos semanas de datos, los publicados o una estimación de ${V.dias_venta}. A un coche alemán se le suman ${V.dias_importacion}.`,
+    `El margen no descuenta IRPF, autónomos, seguro ni local.`,
+    `Se descartan los anuncios que mencionan volante a la derecha, siniestro o avería, pero revisa siempre el historial.`,
+  ].map(t => `<li>${t}</li>`).join('');
+}
 const mejor = o => Math.max(o.descuento ?? -1, o.ahorro_import ?? -1);
 
 document.getElementById('fecha').textContent =
@@ -153,6 +183,8 @@ function tarjeta(o){
   b.push(`<span class="badge">${o.pais} · ${esc(o.fuente)}</span>`);
   if (o.publicado_hoy) b.push('<span class="badge ok">Publicado hoy</span>');
   if (o.bajada) b.push(`<span class="badge warn">Bajó ${eur(o.bajada)}</span>`);
+  if (V) b.push(`<span class="badge">${o.particular ? 'Particular' : 'Profesional'}</span>`);
+  if (V && o.reventa.negociar) b.push('<span class="badge warn">Negociar</span>');
   if (o.sospechoso) b.push('<span class="badge bad">Revisar</span>');
   const anio = o.matriculacion.slice(0,4);
   const cv = o.kw ? Math.round(o.kw*1.36) + ' CV' : null;
@@ -164,21 +196,25 @@ function tarjeta(o){
       (IEDMT ${Math.round(o.importacion.tipo_iedmt*1000)/10} %${o.importacion.co2_estimado ? ' estimado' : ''})<br>
       En España costaría ~<b>${eur(o.esperado_es)}</b> → ${ahorro >= 0 ? 'ahorras' : 'pierdes'} <b>${eur(Math.abs(ahorro))}</b></div>`;
   }
-  const ref = o.mediana_portal || o.esperado;
+  const ref = V ? o.reventa.mercado : o.mediana_portal || o.esperado;
+  const mrg = V ? `<div class="margen ${o.reventa.negociar ? 'neg' : ''}">Compra máxima: <b>${eur(o.reventa.compra_max)}</b><br>
+      Venta prevista: <b>${eur(o.reventa.venta)}</b><br>Margen neto a su precio: <b>${eur(o.reventa.margen)}</b><br>
+      Se vende en ~<b>${o.reventa.dias} días</b> (${o.reventa.dias_medidos ? 'medido' : 'estimado'}) · <b>${eur(o.reventa.por_dia)}</b> al día</div>
+      ${o.nota ? `<div class="sub">Ojo: ${esc(o.nota)}</div>` : ''}` : '';
   const otros = o.tambien_en.length ? ' · también en ' + o.tambien_en.map(t =>
     `<a class="mini" href="${esc(t.url)}" target="_blank" rel="noopener">${t.fuente === o.fuente ? 'otro anuncio' : esc(t.fuente)}</a>`).join(', ') : '';
   return `<article class="card">
     <div class="foto">${o.imagen ? `<img loading="lazy" src="${esc(o.imagen)}" alt="">` : ''}
       <div class="badges">${b.join('')}</div>
-      <div class="desc">−${Math.round(mejor(o)*100)} %${(o.ahorro_import ?? -1) > (o.descuento ?? -1) ? ' importando' : ''}</div></div>
+      <div class="desc">${V ? (o.reventa.margen > 0 ? '+' : '') + eur(o.reventa.margen) : `−${Math.round(mejor(o)*100)} %${(o.ahorro_import ?? -1) > (o.descuento ?? -1) ? ' importando' : ''}`}</div></div>
     <div class="body">
       <div><div class="titulo">${esc(o.titulo)}</div><div class="sub version" title="${esc(o.version)}">${[o.version || o.grupo, o.carroceria].filter(Boolean).map(esc).join(' · ')}</div></div>
       <div class="precio"><b>${eur(o.precio)}</b><span class="sub">al contado</span>${ref ? `<s>${eur(ref)}</s><span class="sub">mercado</span>` : ''}</div>
       ${o.precio_anunciado ? `<div class="sub">Anunciado a ${eur(o.precio_anunciado)} con financiación obligatoria</div>` : ''}
       <div class="specs">${specs}</div>
-      ${imp}
-      <div class="sub">Garantía <b>${o.garantia_meses} meses</b>${otros}</div>
-      <div class="pie"><span>${esc(o.vendedor)}<br>${esc(o.ciudad)} (${PAIS[o.pais]})</span>
+      ${mrg}${imp}
+      <div class="sub">${o.garantia_meses ? `Garantía <b>${o.garantia_meses} meses</b>` : 'Sin garantía'}${otros}</div>
+      <div class="pie"><span>${esc(o.vendedor || (o.particular ? 'Particular' : ''))}<br>${esc(o.ciudad)} (${PAIS[o.pais]})</span>
         <a href="${esc(o.url)}" target="_blank" rel="noopener">Ver anuncio</a></div>
     </div></article>`;
 }
@@ -190,7 +226,7 @@ function pintar(){
   const soloBajadas = document.getElementById('bajadas').checked;
   let l = D.oportunidades.filter(o => (!pais || o.pais === pais) && (!marca || o.marca === marca) && (!soloBajadas || o.bajada)
     && (!fuente || o.fuente === fuente || o.tambien_en.some(t => t.fuente === fuente)));
-  const k = {puntuacion: o => -o.puntuacion, descuento: o => -mejor(o), precio: o => o.precio, km: o => o.km, garantia: o => -o.garantia_meses}[orden];
+  const k = {puntuacion: o => -o.puntuacion, descuento: o => -mejor(o), precio: o => o.precio, km: o => o.km, garantia: o => -o.garantia_meses, margen: o => -(o.reventa?.margen ?? 0), dias: o => o.reventa?.dias ?? 0}[orden];
   l.sort((a,b) => k(a) - k(b));
   document.getElementById('cuenta').textContent = l.length + ' resultados';
   document.getElementById('grid').innerHTML = l.length ? l.map(tarjeta).join('')
@@ -203,6 +239,14 @@ document.querySelectorAll('[data-pais]').forEach(btn => btn.addEventListener('cl
 }));
 ['marca','fuente','orden','bajadas'].forEach(id => document.getElementById(id).addEventListener('change', pintar));
 pintar();
+
+if (D.rotacion){
+  document.getElementById('rotacion').hidden = false;
+  document.getElementById('tabla-rotacion').innerHTML = D.rotacion.length
+    ? '<tr><th>Coche</th><th>Activos</th><th>Nuevos (30 d)</th><th>Retirados</th><th>Días en venderse</th><th>Lecturas</th></tr>' +
+      D.rotacion.map(f => `<tr><td>${esc(f.objetivo)}</td><td>${num(f.activos)}</td><td>${num(f.nuevos)}</td><td>${num(f.retirados)}</td><td>${f.dias == null ? 'faltan datos' : num(f.dias)}</td><td>${f.lecturas}</td></tr>`).join('')
+    : '<tr><td>Hoy no se pudo leer entero ningún listado.</td></tr>';
+}
 
 const C = D.comparativa;
 document.getElementById('comparativa').innerHTML = C.length

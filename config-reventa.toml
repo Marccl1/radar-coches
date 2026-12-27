@@ -1,0 +1,213 @@
+# ============================================================
+#  Radar de reventa: mismo motor que el radar de chollos, otro objetivo.
+#  Busca coches para comprar y revender en España con margen.
+#  Se ejecuta con:  python rastreador.py --perfil reventa
+# ============================================================
+
+[busqueda]
+paises = ["ES", "DE"]          # los dos mercados para todos los modelos (cada uno puede limitarlo con su propio "paises")
+anio_desde = 2014
+km_max = 200000
+precio_min = 2500
+precio_max = 30000             # amplio a propósito: si se recorta, el precio de mercado sale falso
+solo_publicados_hoy = true
+ventana_horas = 24
+provincias_excluidas = ["35", "38"]
+
+# Quién vende: "D" profesionales, "P" particulares, "T" todos
+[busqueda.vendedores]
+ES = "T"
+DE = "D"
+
+[busqueda.extra]
+damaged_listing = "exclude"    # AutoScout24: sin coches declarados con daños
+
+[portales]
+autoscout24 = true
+cochesnet = false              # su anti-bots lo bloquea desde GitHub (igual que en el otro radar)
+autohero = true
+paginas_mercado = 20           # España: todas las que enseña el portal, para medir la rotación
+paginas_mercado_de = 2         # Alemania: basta una muestra (el precio de venta se calcula con España)
+paginas_nuevos = 5
+paginas_cochesnet = 1
+
+[reventa]                      # números por coche: ajústalos a tu caso
+regimen = "profesional"        # "profesional" = IVA solo sobre el margen (REBU) · "particular" = pagas ITP al comprar
+itp = 0.05                     # solo si regimen = "particular" (4-8 % según comunidad)
+factor_venta = 0.95            # venta prevista = 95 % de lo que piden coches equivalentes
+gastos = 800                   # transporte, gestoría, limpieza, repasos y garantía por coche
+beneficio_minimo = 1000        # lo que quieres ganar por coche después de IVA y gastos
+dias_venta = 60                # días que tarda en venderse un coche si no se sabe otra cosa
+dias_importacion = 20          # días extra de un coche alemán (transporte, ITV, matrícula)
+negociacion = 0.06             # también muestra coches hasta un 6 % por encima de tu compra máxima
+inversion_max = 18000          # nunca pagar más de esto por un coche
+# Si el anuncio contiene alguna de estas expresiones, se descarta (sin distinguir tildes ni mayúsculas)
+palabras_excluidas = ["volante a la derecha", "volante derecho", "rhd", "siniestr", "para piezas",
+  "para despiece", "averiad", "no arranca", "motor roto", "caja rota", "gripad", "golpe fuerte",
+  "sin documentacion", "solo exportacion", "rechtslenker", "bastlerfahrzeug"]
+palabras_permitidas = ["no siniestr", "sin siniestr", "nunca siniestr", "no ha sido siniestr", "libre de siniestr"]
+
+[oportunidad]
+descuento_minimo = 0.0         # aquí manda el margen de [reventa], no el descuento
+garantia_meses_minima = 0      # los particulares venden sin garantía
+max_fichas = 150
+max_fichas_cochesnet = 0
+muestra_contado = 10
+max_en_informe = 60
+vendedores_excluidos = ["flexicar"]
+
+[aviso]
+descuento_minimo = 0.0
+max_coches = 5
+avisar_si_no_hay = true
+
+[importacion]
+solo_iedmt_cero = true
+transporte = 900
+gestion_itv_placas = 700
+tipo_iedmt_sin_co2 = 0.0475
+
+# ---- Coches que se buscan -----------------------------------
+# Elegidos por ventas y rotación en España en 2026. Un número en dias_venta es el punto de partida;
+# cuando el radar junta datos suficientes, usa la rotación que mide él.
+# slug = marca/modelo en la URL de AutoScout24
+# extra.fuel: "2" híbrido, "B" gasolina, "L" GLP, "D" diésel (se pueden unir: "B,L")
+# combustible = lo que debe decir Autohero (expresión regular) · nota = aviso que sale en la ficha
+
+# == MÁS ROTACIÓN: los que menos días tardan en venderse ==
+# Publicados: Sandero 42,4 días, T-Roc 51,2, Corolla 53,5 (Telecinco, 10-ago-2026).
+# C-HR y Yaris están en el top 5 de enero, sin cifra publicada: 55 es una estimación.
+
+[[marcas]]
+objetivo = "Sandero"
+slug = "dacia/sandero"
+nombre = "Dacia"
+dias_venta = 42
+anio_desde = 2016
+km_max = 150000
+extra = { fuel = "B,L" }
+combustible = "gasolina|glp|gas|benzin|lpg"
+
+[[marcas]]
+objetivo = "T-Roc gasolina"
+slug = "volkswagen/t-roc"
+nombre = "Volkswagen"
+dias_venta = 51
+anio_desde = 2017
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"
+
+[[marcas]]
+objetivo = "Corolla híbrido"
+slug = "toyota/corolla"
+nombre = "Toyota"
+dias_venta = 53
+anio_desde = 2019
+extra = { fuel = "2" }
+combustible = "h[ií]br|hybrid|el[eé][ck]tr"
+
+[[marcas]]
+objetivo = "C-HR híbrido"
+slug = "toyota/c-hr"
+nombre = "Toyota"
+dias_venta = 55
+anio_desde = 2016
+extra = { fuel = "2" }
+combustible = "h[ií]br|hybrid|el[eé][ck]tr"
+
+[[marcas]]
+objetivo = "Yaris híbrido"
+slug = "toyota/yaris"
+nombre = "Toyota"
+dias_venta = 55
+extra = { fuel = "2" }
+combustible = "h[ií]br|hybrid|el[eé][ck]tr"
+
+# Antecesor del Corolla, más barato. No tiene dato publicado de rotación.
+[[marcas]]
+objetivo = "Auris híbrido"
+slug = "toyota/auris"
+nombre = "Toyota"
+anio_desde = 2013
+km_max = 220000
+extra = { fuel = "2" }
+combustible = "h[ií]br|hybrid|el[eé][ck]tr"
+
+# == MÁS VENTAS: los usados más vendidos de enero a julio de 2026 (Ideauto / coches.net) ==
+# Golf 44.425 · Ibiza 38.490 · Mégane 37.827 · León 33.207 · Focus 32.401 · C4 30.567
+# Clio 28.524 · Corsa 23.174 · C3 21.795. Son ventas de todas las edades; aquí, solo desde 2014.
+
+[[marcas]]
+objetivo = "Golf gasolina"
+slug = "volkswagen/golf"
+nombre = "Volkswagen"
+km_max = 150000
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"
+
+[[marcas]]
+objetivo = "Ibiza gasolina"
+slug = "seat/ibiza"
+nombre = "SEAT"
+km_max = 150000
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"
+
+[[marcas]]
+objetivo = "Mégane gasolina"
+slug = "renault/megane"
+nombre = "Renault"
+km_max = 150000
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"
+
+[[marcas]]
+objetivo = "León gasolina"
+slug = "seat/leon"
+nombre = "SEAT"
+km_max = 150000
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"
+
+[[marcas]]
+objetivo = "Focus gasolina"
+slug = "ford/focus"
+nombre = "Ford"
+km_max = 150000
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"
+
+[[marcas]]
+objetivo = "C4 gasolina"
+slug = "citroen/c4"
+nombre = "Citroën"
+km_max = 150000
+nota = "Si es 1.2 PureTech, comprueba la correa de distribución y el consumo de aceite"
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"
+
+[[marcas]]
+objetivo = "Clio gasolina"
+slug = "renault/clio"
+nombre = "Renault"
+km_max = 150000
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"
+
+[[marcas]]
+objetivo = "Corsa gasolina"
+slug = "opel/corsa"
+nombre = "Opel"
+km_max = 150000
+nota = "Si es 1.2 PureTech, comprueba la correa de distribución y el consumo de aceite"
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"
+
+[[marcas]]
+objetivo = "C3 gasolina"
+slug = "citroen/c3"
+nombre = "Citroën"
+km_max = 150000
+nota = "Si es 1.2 PureTech, comprueba la correa de distribución y el consumo de aceite"
+extra = { fuel = "B" }
+combustible = "gasolina|benzin"

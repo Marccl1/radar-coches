@@ -7,7 +7,7 @@ import html as H
 import re
 import urllib.parse
 
-from comun import Cliente, anuncio, entero
+from comun import Cliente, anuncio, entero, modelo_norm
 
 NOMBRE = "Autohero"
 BASE = "https://www.autohero.com"
@@ -21,16 +21,29 @@ class Autohero:
         self.cliente = Cliente(pausa=(3, 6))
 
     def buscar(self, pais, marca, busq):
-        params = {"brand": marca["slug"], "mileageMax": busq["km_max"]}
+        params = {"brand": marca["slug"].split("/")[0], "mileageMax": busq["km_max"]}
         url = f"{BASE}/{pais.lower()}/search/?{urllib.parse.urlencode(params)}"
         html = self.cliente.get(url, pais) or ""
         lista = []
         for m in _TARJETA.finditer(html):
             a = _anuncio(m, pais, marca)
             if a and a["precio"] and busq["precio_min"] <= a["precio"] <= busq["precio_max"] \
-                    and a["matriculacion"] >= f"{busq['anio_desde']}-01-01":
+                    and a["matriculacion"] >= f"{busq['anio_desde']}-01-01" and _es_objetivo(a, marca):
                 lista.append(a)
         return lista
+
+
+def _es_objetivo(a, marca):
+    """Si la búsqueda es de un modelo concreto ("toyota/auris"), solo ese modelo y combustible."""
+    if "/" not in marca["slug"]:
+        return True
+    modelo = modelo_norm(marca["slug"].split("/")[1])
+    leido = modelo_norm(a["grupo"].replace("ó", "o").replace("é", "e"))  # «León» -> leon
+    if not leido.startswith(modelo) or "cross" in leido \
+            or not re.search(marca.get("combustible", ""), a["combustible"], re.I):
+        return False
+    a["modelo_norm"], a["electrico"], a["objetivo"] = modelo, False, marca.get("objetivo")
+    return True
 
 
 def _anuncio(m, pais, marca):

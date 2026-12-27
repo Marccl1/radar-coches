@@ -11,6 +11,7 @@ Uso:
     python avisar.py            # avisa de las oportunidades del día
     python avisar.py --prueba   # manda un mensaje de prueba para comprobar la configuración
     python avisar.py --error URL  # avisa de que el rastreo ha fallado
+    python avisar.py --perfil reventa   # lo mismo para el radar de reventa
 """
 import argparse
 import html
@@ -21,20 +22,17 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
-RAIZ = Path(__file__).parent
-DATOS = RAIZ / "docs" / "oportunidades.json"
-AVISADOS = RAIZ / "data" / "avisados.json"
+from perfil import rutas
 
 
-def url_informe():
+def url_informe(perfil=None):
     """https://<usuario>.github.io/<repo>/ cuando corre en GitHub Actions."""
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo:
         return ""
     usuario, nombre = repo.split("/", 1)
-    return f"https://{usuario.lower()}.github.io/{nombre}/"
+    return f"https://{usuario.lower()}.github.io/{nombre}/" + (f"{perfil}/" if perfil else "")
 
 
 class Telegram:
@@ -93,6 +91,35 @@ def texto_coche(o):
     return "\n".join(lineas)
 
 
+def texto_reventa(o):
+    e, r = html.escape, o["reventa"]
+    quien = "👤 Particular" if o.get("particular") else f"🏢 {e(o.get('vendedor') or 'Profesional')}"
+    ganancia = f"✅ Margen neto <b>{eur(r['margen'])}</b> al precio que pide"
+    if r["negociar"]:
+        ganancia = f"🤝 Negociar: a su precio quedan {eur(r['margen'])}. Compra solo por {eur(r['compra_max'])} o menos"
+    lineas = [
+        f"<b>{e(o['titulo'])}</b> · {o['pais']} · {e(o['fuente'])}",
+        f"💶 Pide <b>{eur(o['precio'])}</b> · compra máxima <b>{eur(r['compra_max'])}</b>",
+        f"🏷️ Venta prevista {eur(r['venta'])} · mercado ~{eur(r['mercado'])}",
+        ganancia,
+        f"⏱️ Se vende en ~{r['dias']} días ({'medido' if r['dias_medidos'] else 'estimado'})"
+        + f" · {eur(r['por_dia'])} al día",
+        f"📅 {o['matriculacion'][:4]} · {o['km']:,} km".replace(",", ".")
+        + (f" · {round(o['kw'] * 1.36)} CV" if o.get("kw") else "") + (f" · {e(o['ciudad'])}" if o.get("ciudad") else ""),
+        quien + (f" · garantía {o['garantia_meses']} meses" if o.get("garantia_meses") else ""),
+    ]
+    if o["pais"] != "ES" and o.get("importacion"):
+        lineas.append(f"🚚 Puesto en España {eur(o['importacion']['total'])}")
+    if o.get("bajada"):
+        lineas.append(f"📉 Ha bajado {eur(o['bajada'])}")
+    if o.get("nota"):
+        lineas.append(f"🔧 {e(o['nota'])}")
+    if o.get("sospechoso"):
+        lineas.append("⚠️ Precio muy bajo: posible fraude, daños o error")
+    lineas.append(f'<a href="{e(o["url"])}">Ver anuncio</a>')
+    return "\n".join(lineas)
+
+
 def resumen_dia(r, n_informe, minimo, informe):
     """Mensaje de los días sin novedades: confirma que el rastreo ha corrido y cómo han ido los portales."""
     lineas = [f"🔍 <b>Rastreo hecho</b>: nada nuevo por encima del {round(minimo * 100)} % hoy."]
@@ -105,6 +132,9 @@ def resumen_dia(r, n_informe, minimo, informe):
         lineas.append(f"{'🟢' if estado.startswith('OK') else '🔴'} {html.escape(portal)}: {html.escape(estado)}")
     if informe:
         lineas.append(f'<a href="{informe}">Ver informe</a>')
+    if r.get("reventa"):
+        lineas[0] = "🔁 <b>Radar de reventa</b>: hoy no hay coches nuevos con margen suficiente."
+        lineas = [l.replace("con descuento menor o ya avisadas", "ya avisadas") for l in lineas]
     return "\n".join(lineas)
 
 
@@ -112,6 +142,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--prueba", action="store_true")
     ap.add_argument("--error", metavar="URL")
+    ap.add_argument("--perfil", help="reventa = radar de reventa; sin perfil, el radar de chollos")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -126,19 +157,23 @@ def main():
         print("Mensaje de prueba enviado." if ok else "No se pudo enviar: revisa el token y el chat id.")
         sys.exit(0 if ok else 1)
     if args.error:
-        tg.mensaje(f'❌ <b>El rastreo de hoy ha fallado.</b>\n<a href="{html.escape(args.error)}">Ver el error en GitHub</a>')
+        cual = "de hoy" if not args.perfil else f"de {html.escape(args.perfil)}"
+        tg.mensaje(f'❌ <b>El rastreo {cual} ha fallado.</b>\n<a href="{html.escape(args.error)}">Ver el error en GitHub</a>')
         return
 
-    cfg = tomllib.loads((RAIZ / "config.toml").read_text(encoding="utf-8")).get("aviso", {})
+    ruta_config, datos_dir, salida = rutas(args.perfil)
+    ruta_avisados = datos_dir / "avisados.json"
+    cfg = tomllib.loads(ruta_config.read_text(encoding="utf-8")).get("aviso", {})
     minimo = cfg.get("descuento_minimo", 0.12)
-    datos = json.loads(DATOS.read_text(encoding="utf-8"))
-    avisados = json.loads(AVISADOS.read_text(encoding="utf-8")) if AVISADOS.exists() else []
+    datos = json.loads((salida / "oportunidades.json").read_text(encoding="utf-8"))
+    avisados = json.loads(ruta_avisados.read_text(encoding="utf-8")) if ruta_avisados.exists() else []
 
     def mejor(o):
         return max(x for x in (o.get("descuento"), o.get("ahorro_import"), -1) if x is not None)
 
-    nuevos = [o for o in datos["oportunidades"] if o["id"] not in avisados and mejor(o) >= minimo]
-    informe = url_informe()
+    nuevos = [o for o in datos["oportunidades"] if o["id"] not in avisados
+              and (o.get("reventa") or mejor(o) >= minimo)]  # en reventa ya vienen filtrados por margen
+    informe = url_informe(args.perfil)
     if not nuevos:
         print("Nada nuevo que avisar.")
         if cfg.get("avisar_si_no_hay"):
@@ -149,15 +184,17 @@ def main():
     cabecera = f"🚗 <b>{len(nuevos)} oportunidad{'es' if len(nuevos) != 1 else ''} nueva{'s' if len(nuevos) != 1 else ''}</b>"
     if len(nuevos) > len(mostrar):
         cabecera += f" (te enseño las {len(mostrar)} mejores)"
+    if args.perfil:
+        cabecera = f"🔁 <b>Radar de {html.escape(args.perfil)}</b>\n" + cabecera
     if informe:
         cabecera += f'\n<a href="{informe}">Ver informe completo</a>'
     tg.mensaje(cabecera)
     for o in mostrar:
-        tg.foto(o.get("imagen"), texto_coche(o))
+        tg.foto(o.get("imagen"), texto_reventa(o) if o.get("reventa") else texto_coche(o))
 
     avisados += [o["id"] for o in nuevos]
-    AVISADOS.parent.mkdir(exist_ok=True)
-    AVISADOS.write_text(json.dumps(avisados[-3000:]), encoding="utf-8")
+    ruta_avisados.parent.mkdir(parents=True, exist_ok=True)
+    ruta_avisados.write_text(json.dumps(avisados[-3000:]), encoding="utf-8")
     print(f"Avisadas {len(mostrar)} de {len(nuevos)} oportunidades nuevas.")
 
 

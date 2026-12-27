@@ -67,6 +67,7 @@ def anuncio(**campos):
         "vendedor": "", "imagen": "", "publicado": None, "publicado_hoy": None,
         "garantia_meses": None, "mediana_portal": None, "co2": None, "bajada_portal": 0,
         "etiqueta": "",
+        "particular": False,        # True = lo vende un particular
         "provincia": "",            # 2 primeras cifras del código postal (ES): 35/38 = Canarias
         "precio_anunciado": None,   # precio del anuncio si difiere del precio al contado
         "contado_estimado": False,  # True = precio al contado calculado, aún sin ver la ficha

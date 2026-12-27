@@ -16,6 +16,25 @@ Filtros especiales:
   mercado se estima con la relación contado/anunciado medida en fichas de cada
   concesionario (se va afinando cada día).
 
+## Radar de reventa
+
+El mismo motor busca además coches **para comprar y revender** con margen. Corre a la vez,
+con su propio historial, y no cambia nada del radar de chollos.
+
+- **Qué busca**, en España y Alemania: los que más rotan (Dacia Sandero, VW T-Roc, Toyota
+  Corolla, C-HR, Yaris y Auris híbridos) y los que más se venden (VW Golf, SEAT Ibiza y León,
+  Renault Mégane y Clio, Ford Focus, Citroën C4 y C3, Opel Corsa). Sin diésel. Incluye
+  **particulares** en España; en Alemania, solo profesionales con 0 % de matriculación.
+- **Cómo decide**: calcula venta prevista, **compra máxima** y margen neto de cada coche.
+  Muestra los que llegan al beneficio mínimo y los que están cerca (**Negociar**).
+- **Cómo ordena**: por ganancia por día en stock (margen ÷ días que tarda en venderse).
+- **Rotación**: mide cuántos anuncios nuevos se retiran y en cuántos días. Tras unas dos
+  semanas usa su propia medida en lugar del dato inicial de cada modelo.
+- **Dónde se ve**: `https://TU-USUARIO.github.io/radar-coches/reventa/` y en el mismo Telegram.
+- **Dónde se ajusta**: [`config-reventa.toml`](config-reventa.toml) (gastos, beneficio,
+  inversión máxima, régimen fiscal y lista de coches).
+- **Lanzarlo a mano**: Actions → Rastreo diario → Run workflow → *Qué radar lanzar*: `reventa`.
+
 ## Cómo decide qué es una oportunidad
 
 1. **Lee los portales**: anuncios recientes (para conocer el mercado) y los
@@ -117,6 +136,7 @@ precio, descuento, garantía, coste puesto en España y enlace. Nunca repite un 
 ```
 python rastreador.py            # completo
 python rastreador.py --rapido   # prueba rápida
+python rastreador.py --perfil reventa   # radar de reventa -> docs/reventa/index.html
 ```
 
 Abre `docs/index.html`. Solo necesita Python 3.11+ (sin librerías extra).

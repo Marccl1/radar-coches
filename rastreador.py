@@ -5,6 +5,7 @@ Portales: AutoScout24 (ES, DE), coches.net (ES) y Autohero (ES, DE).
 Uso:
     python rastreador.py            # rastreo completo
     python rastreador.py --rapido   # 1 página por búsqueda y pocas fichas (para probar)
+    python rastreador.py --perfil reventa   # radar de reventa (config-reventa.toml)
 """
 import argparse
 import gzip
@@ -12,28 +13,26 @@ import json
 import sys
 import tomllib
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 
 import analisis
 import informe
+import reventa
 from autohero import Autohero
 from autoscout import AutoScout24
 from cochesnet import CochesNet
 from comun import Bloqueado
 from contado import Contado
+from perfil import rutas
 
-RAIZ = Path(__file__).parent
-HISTORIAL = RAIZ / "data" / "historial.json.gz"
-CONTADO = RAIZ / "data" / "contado.json"
-SALIDA = RAIZ / "docs"
 DIAS_HISTORIAL = 45
 DIAS_MERCADO = 30         # anuncios vistos en los últimos X días también cuentan para valorar el mercado
+MAX_PAGINAS = 20          # AutoScout24 nunca enseña más: con 20 puede haber anuncios sin ver
 MIN_MUESTRAS_IMPORT = 20  # anuncios comparables en España para fiarse del ahorro de importar
 
 
-def cargar_historial():
-    if HISTORIAL.exists():
-        with gzip.open(HISTORIAL, "rt", encoding="utf-8") as f:
+def cargar_historial(ruta):
+    if ruta.exists():
+        with gzip.open(ruta, "rt", encoding="utf-8") as f:
             return json.load(f)
     return {}
 
@@ -63,17 +62,24 @@ def mercado_historico(hist, hoy, ids_hoy):
     return previos
 
 
-def guardar_historial(hist, hoy):
+def guardar_historial(ruta, hist, hoy):
     limite = (hoy - timedelta(days=DIAS_HISTORIAL)).isoformat()
     hist = {k: v for k, v in hist.items() if v["visto"] >= limite}
-    HISTORIAL.parent.mkdir(exist_ok=True)
-    with gzip.open(HISTORIAL, "wt", encoding="utf-8") as f:
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(ruta, "wt", encoding="utf-8") as f:
         json.dump(hist, f, separators=(",", ":"))
     return len(hist)
 
 
 # ------------------------------------------------------------------ recogida
-def recoger(cfg, rapido, estado):
+def busqueda_de(busq, marca):
+    """La búsqueda general con lo que esa marca o modelo cambie (año, km, combustible...)."""
+    propia = {k: marca[k] for k in ("anio_desde", "km_max", "precio_min", "precio_max", "paises") if k in marca}
+    return {**busq, **propia, "extra": {**busq.get("extra", {}), **marca.get("extra", {})}}
+
+
+def recoger(cfg, rapido, estado, leidos):
+    """Lee los portales. En `leidos` deja, por objetivo, si su listado español se leyó entero."""
     busq, port = cfg["busqueda"], cfg["portales"]
     solo_hoy = busq["solo_publicados_hoy"]
     anuncios = []
@@ -98,13 +104,25 @@ def recoger(cfg, rapido, estado):
             planes.append((True, 2 if rapido else port["paginas_nuevos"]))
         for pais in busq["paises"]:
             for marca in cfg["marcas"]:
+                busq_m = busqueda_de(busq, marca)
+                if pais not in busq_m["paises"]:
+                    continue
                 for hoy, paginas in planes:
+                    if pais == "DE" and not hoy:
+                        paginas = min(paginas, port.get("paginas_mercado_de", paginas))
                     for pagina in range(1, paginas + 1):
-                        lista, n_pag = as24.buscar(pais, marca, busq, pagina, hoy)
+                        lista, n_pag = as24.buscar(pais, marca, busq_m, pagina, hoy)
+                        for a in lista:
+                            a["objetivo"] = marca.get("objetivo")
+                            if a["objetivo"]:  # el combustible ya lo fija la búsqueda ("Elektro/Benzin" es híbrido)
+                                a["electrico"] = "E" in busq_m["extra"].get("fuel", "")
                         anuncios.extend(lista)
+                        if lista and not hoy and pais == "ES" and marca.get("objetivo") \
+                                and pagina >= min(n_pag, MAX_PAGINAS):
+                            leidos[marca["objetivo"]] = n_pag < MAX_PAGINAS
                         if not lista or pagina >= n_pag:
                             break
-                print(f"  AutoScout24 {pais} {marca['nombre']:<14} {len(anuncios):>5} acumulados", flush=True)
+                print(f"  AutoScout24 {pais} {marca.get('objetivo') or marca['nombre']:<14} {len(anuncios):>5} acumulados", flush=True)
 
     def cochesnet():
         cn = portales["coches.net"] = CochesNet()
@@ -120,12 +138,18 @@ def recoger(cfg, rapido, estado):
         ah = Autohero()
         for pais in busq["paises"]:
             for marca in cfg["marcas"]:
-                anuncios.extend(ah.buscar(pais, marca, busq))
+                busq_m = busqueda_de(busq, marca)
+                if pais in busq_m["paises"]:
+                    anuncios.extend(ah.buscar(pais, marca, busq_m))
             print(f"  Autohero    {pais} {'':<14} {len(anuncios):>5} acumulados", flush=True)
 
     portales = {}
     if port.get("autoscout24"):
         portal("AutoScout24", autoscout)
+        vistos = {a.get("objetivo") for a in anuncios}
+        vacios = [m["objetivo"] for m in cfg["marcas"] if m.get("objetivo") and m["objetivo"] not in vistos]
+        if vacios:
+            estado["AutoScout24"] += " · sin anuncios de: " + ", ".join(vacios)
     if port.get("cochesnet") and "ES" in busq["paises"]:
         portal("coches.net", cochesnet)
     if port.get("autohero"):
@@ -178,10 +202,13 @@ def valorar(a, mercado, imp):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rapido", action="store_true")
+    ap.add_argument("--perfil", help="reventa = radar de reventa; sin perfil, el radar de chollos")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
 
-    cfg = tomllib.loads((RAIZ / "config.toml").read_text(encoding="utf-8"))
+    ruta_config, datos_dir, salida = rutas(args.perfil)
+    cfg = tomllib.loads(ruta_config.read_text(encoding="utf-8"))
+    rev = cfg.get("reventa")  # None = radar de chollos
     busq, op, imp = cfg["busqueda"], cfg["oportunidad"], cfg["importacion"]
     min_marca = {m["nombre"]: m.get("descuento_minimo", op["descuento_minimo"]) for m in cfg["marcas"]}
     ahora = datetime.now(timezone.utc)
@@ -199,8 +226,8 @@ def main():
         return a["electrico"] or (a["co2"] is not None and analisis.tipo_iedmt(a["co2"], False, 1) == 0)
 
     print("1/4 Leyendo portales...", flush=True)
-    estado = {}
-    anuncios, portales = recoger(cfg, args.rapido, estado)
+    estado, leidos = {}, {}
+    anuncios, portales = recoger(cfg, args.rapido, estado, leidos)
     anuncios = deduplicar(anuncios)
     provincias_fuera = set(busq.get("provincias_excluidas", []))
     n0 = len(anuncios)
@@ -211,9 +238,10 @@ def main():
         sys.exit(1)
 
     # Precio al contado en AutoScout24 España (ver contado.py)
-    contado = Contado(CONTADO)
+    contado = Contado(datos_dir / "contado.json")
     as24 = portales.get("AutoScout24")
-    as24_es = [a for a in anuncios if a["fuente"] == "AutoScout24" and a["pais"] == "ES"]
+    as24_es = [a for a in anuncios if a["fuente"] == "AutoScout24" and a["pais"] == "ES"
+               and not a["particular"]]  # un particular siempre anuncia el precio al contado
     if as24 and as24_es:
         muestra = contado.muestra(as24_es, 4 if args.rapido else op["muestra_contado"], hoy.isoformat())
         print(f"  Midiendo el precio al contado en {len(muestra)} fichas de AutoScout24 España...", flush=True)
@@ -235,7 +263,7 @@ def main():
           f"de {len(de)} alemanes)...", flush=True)
     # El mercado se calcula solo con precios al contado (conocidos o estimados):
     # los anuncios de hoy + los vistos en los últimos DIAS_MERCADO días.
-    hist = cargar_historial()
+    hist = cargar_historial(datos_dir / "historial.json.gz")
     hoy_mercado = [a for a in anuncios if not a["financiado"]]
     previos = mercado_historico(hist, hoy, {a["id"] for a in anuncios})
     mercado = analisis.Mercado(hoy_mercado + previos, hoy)
@@ -253,6 +281,8 @@ def main():
         hist[a["id"]] = {"desde": a["primera_vez"], "p0": a["precio_inicial"], "visto": hoy.isoformat()}
         if not a["financiado"]:
             hist[a["id"]]["m"] = rasgos_mercado(a)
+        if rev and a.get("objetivo") and a["fuente"] == "AutoScout24" and a["pais"] == "ES":
+            hist[a["id"]]["o"] = a["objetivo"]
 
         # ¿publicado en la ventana de hoy?
         if a["publicado"]:
@@ -267,10 +297,19 @@ def main():
             continue
         if excluido(a) or (a["co2"] is not None and not iedmt_ok(a)):  # el CO2 puede llegar con la ficha
             continue
+        if rev:
+            if reventa.calcular(a, rev) and reventa.interesa(a, rev, holgura=0.04):
+                a["_prefiltro"] = a["reventa"]["margen"]
+                candidatos.append(a)
+            continue
         umbral = min_marca.get(a["marca"], op["descuento_minimo"])
         if (mejor is not None and mejor >= umbral - 0.04) or a["etiqueta"] == "top-price":
             a["_prefiltro"] = mejor if mejor is not None else 0
             candidatos.append(a)
+
+    if rev:
+        medida = reventa.rotacion(hist, hoy, leidos, datos_dir / "lecturas.json")
+        por_objetivo = {m.get("objetivo"): m for m in cfg["marcas"]}
 
     candidatos.sort(key=lambda a: -a["_prefiltro"])
     # Fichas a abrir por portal: (cliente, máximo al día)
@@ -295,9 +334,13 @@ def main():
             if not d or not d.pop("activo"):
                 continue
             listado, al_contado = d.pop("precio_listado"), d.pop("precio_contado")
+            texto = d.pop("texto", "")
+            if rev and (motivo := reventa.palabra_excluida(f"{a['titulo']} {a['version']} {texto}", rev)):
+                print(f"  ✗ {a['titulo'][:38]:<38} {a['precio']:>7} €  descartado: «{motivo}»", flush=True)
+                continue
             a.update(d)
             # Precio al contado exacto de la ficha
-            if a["fuente"] == "AutoScout24" and a["pais"] == "ES":
+            if a["fuente"] == "AutoScout24" and a["pais"] == "ES" and not a["particular"]:
                 contado.aprender(a["vendedor"], listado, al_contado)
                 if a["mediana_portal"]:  # la mediana de AutoScout24 se calcula con precios anunciados
                     a["mediana_portal"] = round(a["mediana_portal"] * contado.factor())
@@ -311,6 +354,20 @@ def main():
         if (a["garantia_meses"] or 0) < op["garantia_meses_minima"]:
             continue
         mejor = valorar(a, mercado, imp)
+        if rev:
+            if not reventa.calcular(a, rev) or not reventa.interesa(a, rev):
+                continue
+            a["sospechoso"] = a["precio"] < 0.65 * a["reventa"]["mercado"]
+            reventa.ritmo(a, rev, por_objetivo, medida)
+            # Manda la ganancia por día en stock: margen y rotación a la vez. Los dudosos, al final.
+            a["puntuacion"] = round(a["reventa"]["por_dia"] + (2 if a["bajada"] else 0)
+                                    - (1000 if a["sospechoso"] else 0), 1)
+            a.pop("_prefiltro", None)
+            oportunidades.append(a)
+            print(f"  ✓ {a['fuente']:<11} {a['pais']} {a['titulo'][:38]:<38} {a['precio']:>7} €  "
+                  f"compra máx. {a['reventa']['compra_max']} €  margen {a['reventa']['margen']} €  "
+                  f"{a['reventa']['dias']} días", flush=True)
+            continue
         if mejor is None or mejor < min_marca.get(a["marca"], op["descuento_minimo"]):
             continue
         a["sospechoso"] = mejor > 0.35
@@ -329,7 +386,7 @@ def main():
     oportunidades = oportunidades[:op["max_en_informe"]]
 
     print("4/4 Generando informe...", flush=True)
-    n_hist = guardar_historial(hist, hoy)
+    n_hist = guardar_historial(datos_dir / "historial.json.gz", hist, hoy)
     contado.guardar()
     resumen = {
         "generado": ahora.isoformat(timespec="minutes"),
@@ -344,13 +401,16 @@ def main():
         "garantia_minima": op["garantia_meses_minima"],
         "importacion": imp,
     }
-    SALIDA.mkdir(exist_ok=True)
+    salida.mkdir(parents=True, exist_ok=True)
     datos = {"resumen": resumen, "oportunidades": oportunidades,
              "comparativa": mercado.comparativa_paises()[:25]}
-    (SALIDA / "oportunidades.json").write_text(
+    if rev:
+        resumen["reventa"] = {k: v for k, v in rev.items() if not k.startswith("palabras")}
+        datos["rotacion"] = sorted(medida.values(), key=lambda f: (f["dias"] is None, f["dias"] or 0))
+    (salida / "oportunidades.json").write_text(
         json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
-    (SALIDA / "index.html").write_text(informe.html(datos), encoding="utf-8")
-    print(f"Listo: {len(oportunidades)} oportunidades -> {SALIDA / 'index.html'}")
+    (salida / "index.html").write_text(informe.html(datos), encoding="utf-8")
+    print(f"Listo: {len(oportunidades)} oportunidades -> {salida / 'index.html'}")
     for nombre, txt in estado.items():
         print(f"  {nombre}: {txt}")
 

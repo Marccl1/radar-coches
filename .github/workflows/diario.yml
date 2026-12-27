@@ -17,6 +17,11 @@ on:
         description: "Lanzado por cron-job.org (no repite si hoy ya se hizo)"
         type: boolean
         default: false
+      solo:
+        description: "Qué radar lanzar"
+        type: choice
+        options: [todo, chollos, reventa]
+        default: todo
 
 permissions:
   contents: read
@@ -77,7 +82,7 @@ jobs:
 
   rastrear:
     needs: hora
-    if: ${{ needs.hora.outputs.toca == 'true' && !inputs.prueba_telegram }}
+    if: ${{ needs.hora.outputs.toca == 'true' && !inputs.prueba_telegram && inputs.solo != 'reventa' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -97,8 +102,9 @@ jobs:
       - name: Rastrear
         run: python rastreador.py
 
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-artifact@v4
         with:
+          name: web-chollos
           path: docs
 
       # El aviso ya no depende de que GitHub Pages publique bien
@@ -121,10 +127,89 @@ jobs:
           path: data
           key: historial-${{ github.run_id }}
 
+  # Radar de reventa: mismo motor con config-reventa.toml. Va en paralelo y con su propio
+  # historial, así que si falla no afecta al radar de chollos.
+  reventa:
+    needs: hora
+    if: ${{ needs.hora.outputs.toca == 'true' && !inputs.prueba_telegram && inputs.solo != 'chollos' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/reventa
+          key: reventa-${{ github.run_id }}
+          restore-keys: reventa-
+
+      - name: Rastrear
+        run: python rastreador.py --perfil reventa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-reventa
+          path: docs/reventa
+
+      - name: Avisar por Telegram
+        run: python avisar.py --perfil reventa
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Avisar del fallo por Telegram
+        if: failure()
+        run: python avisar.py --perfil reventa --error "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: data/reventa
+          key: reventa-${{ github.run_id }}
+
+  # GitHub Pages publica la web entera de una vez: se juntan los dos informes. Si hoy falta
+  # uno, se conserva el último publicado.
+  juntar:
+    needs: [rastrear, reventa]
+    if: ${{ !cancelled() && (needs.rastrear.result == 'success' || needs.reventa.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recuperar la web publicada
+        env:
+          DUENO: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          mkdir -p web/reventa
+          base="https://${DUENO,,}.github.io/$REPO"
+          for f in index.html oportunidades.json reventa/index.html reventa/oportunidades.json; do
+            curl -fsS --retry 3 -o "web/$f" "$base/$f" || rm -f "web/$f"
+          done
+      - if: needs.rastrear.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: web-chollos
+          path: web
+      - if: needs.reventa.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: web-reventa
+          path: web/reventa
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+
   # Publicar la web en un job aparte (patrón oficial de GitHub Pages) y con reintento:
   # desde el 22-nov deploy-pages a veces no encontraba el artefacto subido en el mismo job.
   publicar:
-    needs: rastrear
+    needs: juntar
+    if: ${{ !cancelled() && needs.juntar.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

@@ -26,11 +26,13 @@ class AutoScout24:
 
     def buscar(self, pais, marca, busq, pagina, solo_hoy):
         params = {
-            "atype": "C", "custtype": "D", "cy": CODIGO_PAIS[pais],
+            "atype": "C", "custtype": busq.get("vendedores", {}).get(pais, "D"), "cy": CODIGO_PAIS[pais],
             "offer": "U,J,D", "ustate": "N,U", "sort": "age", "desc": "1", "page": str(pagina),
             "fregfrom": str(busq["anio_desde"]), "kmto": str(busq["km_max"]),
             "pricefrom": str(busq["precio_min"]), "priceto": str(busq["precio_max"]),
         }
+        if params["custtype"] == "T":  # todos: profesionales y particulares
+            del params["custtype"]
         if solo_hoy:
             params["adage"] = "1"  # publicados en el último día
         params.update({k: str(v) for k, v in busq.get("extra", {}).items()})
@@ -68,6 +70,7 @@ class AutoScout24:
             "co2": (v.get("co2emissionInGramPerKmWithFallback") or {}).get("raw") or a["co2"],
             "publicado": d.get("createdTimestampWithOffset"),
             "carroceria": v.get("bodyType"),
+            "texto": str(d.get("description") or ""),
         }
 
 
@@ -93,6 +96,7 @@ def _anuncio(l, pais, marca):
             co2 = int(mc.group(1))
     loc = l.get("location") or {}
     imagenes = l.get("images") or []
+    vendedor = l.get("seller") or {}
     version = v.get("modelVersionInput") or v.get("motorTypeName") or ""
     return anuncio(
         id="as24:" + l["id"], fuente=NOMBRE, pais=pais,
@@ -105,6 +109,7 @@ def _anuncio(l, pais, marca):
         cambio=v.get("transmission") or "", ciudad=loc.get("city") or "",
         provincia=(loc.get("zip") or "")[:2] if pais == "ES" else "",
         financiado=bool((l.get("price") or {}).get("isConditionalPrice")),
-        vendedor=(l.get("seller") or {}).get("companyName") or "",
+        vendedor=vendedor.get("companyName") or "",
+        particular=str(vendedor.get("type") or "").lower().startswith("private"),
         imagen=imagenes[0] if imagenes else "", etiqueta=t.get("priceLabel") or "", co2=co2,
     )
